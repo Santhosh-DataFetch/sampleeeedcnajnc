@@ -44,6 +44,56 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
+  function getGridDims(count) {
+    const cols = Math.min(count, Math.ceil(Math.sqrt(count)));
+    const rows = Math.ceil(count / cols);
+    return { cols: cols, rows: rows };
+  }
+
+  function getSiltCount(level, switchCount) {
+    return Math.min(Math.max(0, switchCount - 1), level);
+  }
+
+  function applySilt(switches, count, excludeId) {
+    const candidates = [];
+    for (let i = 0; i < switches.length; i++) {
+      if (switches[i].id !== excludeId) {
+        candidates.push(switches[i]);
+      }
+    }
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = tmp;
+    }
+    const toSilt = Math.min(count, candidates.length);
+    for (let i = 0; i < toSilt; i++) {
+      candidates[i].silted = true;
+    }
+  }
+
+  function clearAdjacentSilt(switches, switchId) {
+    const count = switches.length;
+    if (count === 0) {
+      return;
+    }
+    const cols = getGridDims(count).cols;
+    const colA = switchId % cols;
+    const rowA = Math.floor(switchId / cols);
+
+    for (let i = 0; i < count; i++) {
+      if (!switches[i].silted) {
+        continue;
+      }
+      const colB = i % cols;
+      const rowB = Math.floor(i / cols);
+      if (Math.abs(colA - colB) + Math.abs(rowA - rowB) === 1) {
+        switches[i].silted = false;
+      }
+    }
+  }
+
   function createSwitches(count) {
     const switches = [];
     for (let i = 0; i < count; i++) {
@@ -54,7 +104,9 @@
         radius: SWITCH_RADIUS,
         state: 'idle',
         color: SWITCH_COLORS.idle,
-        lastPulse: 0
+        lastPulse: 0,
+        lockUntil: 0,
+        silted: false
       });
     }
     layoutSwitches(switches);
@@ -133,6 +185,19 @@
           ctx.lineTo(s.x + offset - s.radius, s.y + s.radius);
           ctx.stroke();
         }
+        ctx.restore();
+      }
+
+      // Brown crust overlay when silted
+      if (s.silted) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.85)';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#92400e';
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -274,19 +339,23 @@
     play: {
       enter: function () {
         const now = performance.now();
+        const targetSequence = createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT);
+        const switches = createSwitches(DEFAULT_SWITCH_COUNT);
+        applySilt(switches, getSiltCount(currentLevel, DEFAULT_SWITCH_COUNT), targetSequence[0]);
+
         levelData = {
           level: currentLevel,
           elapsed: 0,
           score: 0,
           sequenceIndex: 0,
-          targetSequence: createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT),
+          targetSequence: targetSequence,
           windowDurationMs: getWindowDurationMs(currentLevel),
           stepStartTime: now,
           nextEmpTime: now + randomEmpInterval(),
           empFlashUntil: 0,
           lastUsedSwitchId: null,
           pulses: [],
-          switches: createSwitches(DEFAULT_SWITCH_COUNT)
+          switches: switches
         };
       },
       update: function (dt) {
@@ -491,7 +560,7 @@
     }
     levelData.pulses.push(event);
     const target = levelData.switches[event.switchId];
-    if (!target || target.state === 'locked' || target.state === 'jammed') {
+    if (!target || target.silted || target.state === 'locked' || target.state === 'jammed') {
       levelData.sequenceIndex = 0;
       levelData.score = Math.max(0, levelData.score - 50);
       return;
@@ -511,6 +580,7 @@
 
     const expectedId = levelData.targetSequence[levelData.sequenceIndex];
     if (inWindow && event.switchId === expectedId) {
+      clearAdjacentSilt(levelData.switches, event.switchId);
       levelData.sequenceIndex += 1;
       levelData.score += 100;
       levelData.stepStartTime = event.time;
