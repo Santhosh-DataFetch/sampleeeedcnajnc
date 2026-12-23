@@ -49,9 +49,14 @@
   let accumulator = 0;
   let audioCtx = null;
   let isMuted = false;
+  let shakeRemaining = 0;
 
   function drawBackground() {
-    ctx.fillStyle = '#0b1220';
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#0b1220');
+    grad.addColorStop(0.55, '#09192b');
+    grad.addColorStop(1, '#062033');
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
@@ -157,17 +162,23 @@
       const s = switches[i];
       const fillColor = SWITCH_COLORS[s.state] || SWITCH_COLORS.idle;
 
-      // Ring glow when active
+      // Ring glow when active (scales with active timer)
       if (s.state === 'active') {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.radius + 6, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
-        ctx.lineWidth = 4;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 14;
-        ctx.stroke();
-        ctx.restore();
+        const glowFactor = Math.max(
+          0,
+          1 - (performance.now() - s.lastPulse) / ACTIVE_DURATION_MS
+        );
+        if (glowFactor > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.radius + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(56, 189, 248, ' + (0.8 * glowFactor).toFixed(3) + ')';
+          ctx.lineWidth = 1 + 4 * glowFactor;
+          ctx.shadowColor = '#38bdf8';
+          ctx.shadowBlur = 18 * glowFactor;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       // Filled circle
@@ -202,16 +213,22 @@
         ctx.restore();
       }
 
-      // Brown crust overlay when silted
+      // Semi-transparent brown stipple overlay when silted
       if (s.silted) {
         ctx.save();
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(120, 53, 15, 0.85)';
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#92400e';
-        ctx.stroke();
+        ctx.clip();
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.55)';
+        ctx.fillRect(s.x - s.radius, s.y - s.radius, s.radius * 2, s.radius * 2);
+        ctx.fillStyle = 'rgba(146, 64, 14, 0.85)';
+        for (let angle = 0; angle < Math.PI * 2; angle += 0.65) {
+          for (let r = 4; r < s.radius - 2; r += 7) {
+            const dx = Math.cos(angle + r * 0.2) * r;
+            const dy = Math.sin(angle + r * 0.2) * r;
+            ctx.fillRect(s.x + dx - 1, s.y + dy - 1, 2, 2);
+          }
+        }
         ctx.restore();
       }
 
@@ -721,6 +738,7 @@
 
         if (levelData.empEnabled && now >= levelData.nextEmpTime) {
           levelData.empFlashUntil = now + EMP_FLASH_MS;
+          shakeRemaining = 0.2;
           playEmpTone();
 
           let target =
@@ -957,6 +975,7 @@
   }
 
   function recordMiss(time) {
+    shakeRemaining = 0.2;
     levelData.sequenceIndex = 0;
     levelData.misses += 1;
     levelData.score = Math.max(0, levelData.score - 50);
@@ -1058,11 +1077,21 @@
     accumulator += dt;
     while (accumulator >= FIXED_DT) {
       STATE_HANDLERS[state].update(FIXED_DT);
+      if (shakeRemaining > 0) {
+        shakeRemaining = Math.max(0, shakeRemaining - FIXED_DT);
+      }
       accumulator -= FIXED_DT;
     }
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    STATE_HANDLERS[state].draw();
+    if (shakeRemaining > 0) {
+      ctx.save();
+      ctx.translate((Math.random() * 2 - 1) * 2, (Math.random() * 2 - 1) * 2);
+      STATE_HANDLERS[state].draw();
+      ctx.restore();
+    } else {
+      STATE_HANDLERS[state].draw();
+    }
 
     requestAnimationFrame(gameLoop);
   }
