@@ -21,6 +21,10 @@
   const BASE_WINDOW_MS = 500;
   const WINDOW_SHRINK_PER_LEVEL_MS = 60;
   const MIN_WINDOW_MS = 120;
+  const EMP_MIN_INTERVAL_MS = 18000;
+  const EMP_MAX_INTERVAL_MS = 26000;
+  const EMP_FLASH_MS = 200;
+  const EMP_LOCK_MS = 6000;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -141,12 +145,50 @@
     }
   }
 
+  function randomEmpInterval() {
+    return EMP_MIN_INTERVAL_MS + Math.random() * (EMP_MAX_INTERVAL_MS - EMP_MIN_INTERVAL_MS);
+  }
+
+  function playEmpTone() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        return;
+      }
+      const audioCtx = new AudioCtx();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(110, audioCtx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.2);
+    } catch (e) {
+      // Ignore audio errors if blocked or unsupported
+    }
+  }
+
   function getWindowDurationMs(level) {
     return Math.max(MIN_WINDOW_MS, BASE_WINDOW_MS - (level - 1) * WINDOW_SHRINK_PER_LEVEL_MS);
   }
 
   function drawEffects() {
-    if (!levelData || !levelData.targetSequence || levelData.sequenceIndex >= levelData.targetSequence.length) {
+    if (!levelData) {
+      return;
+    }
+    const now = performance.now();
+    if (now < levelData.empFlashUntil) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    }
+
+    if (!levelData.targetSequence || levelData.sequenceIndex >= levelData.targetSequence.length) {
       return;
     }
 
@@ -231,6 +273,7 @@
     },
     play: {
       enter: function () {
+        const now = performance.now();
         levelData = {
           level: currentLevel,
           elapsed: 0,
@@ -238,7 +281,10 @@
           sequenceIndex: 0,
           targetSequence: createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT),
           windowDurationMs: getWindowDurationMs(currentLevel),
-          stepStartTime: performance.now(),
+          stepStartTime: now,
+          nextEmpTime: now + randomEmpInterval(),
+          empFlashUntil: 0,
+          lastUsedSwitchId: null,
           pulses: [],
           switches: createSwitches(DEFAULT_SWITCH_COUNT)
         };
@@ -252,7 +298,38 @@
           if (s.state === 'active' && now - s.lastPulse >= ACTIVE_DURATION_MS) {
             s.state = 'idle';
             s.color = SWITCH_COLORS.idle;
+          } else if (s.state === 'locked' && now >= s.lockUntil) {
+            s.state = 'idle';
+            s.color = SWITCH_COLORS.idle;
           }
+        }
+
+        if (now >= levelData.nextEmpTime) {
+          levelData.empFlashUntil = now + EMP_FLASH_MS;
+          playEmpTone();
+
+          let target =
+            levelData.lastUsedSwitchId !== null
+              ? switches[levelData.lastUsedSwitchId]
+              : null;
+
+          if (!target || target.state !== 'idle') {
+            target = null;
+            for (let i = 0; i < switches.length; i++) {
+              if (switches[i].state === 'idle') {
+                target = switches[i];
+                break;
+              }
+            }
+          }
+
+          if (target) {
+            target.state = 'locked';
+            target.color = SWITCH_COLORS.locked;
+            target.lockUntil = now + EMP_LOCK_MS;
+          }
+
+          levelData.nextEmpTime = now + randomEmpInterval();
         }
 
         if (now - levelData.stepStartTime > APPROACH_DURATION_MS + levelData.windowDurationMs) {
@@ -424,6 +501,7 @@
       target.state = 'active';
       target.color = SWITCH_COLORS.active;
       target.lastPulse = event.time;
+      levelData.lastUsedSwitchId = event.switchId;
     }
 
     const stepElapsed = event.time - levelData.stepStartTime;
