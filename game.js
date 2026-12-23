@@ -28,6 +28,8 @@
   const TIDE_INTERVAL_MS = 12000;
   const TIDE_WARNING_MS = 1000;
   const TIDE_DURATION_MS = 5000;
+  const POLARITY_FLIP_PULSES = 8;
+  const JAM_DURATION_MS = 4000;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -109,6 +111,8 @@
         color: SWITCH_COLORS.idle,
         lastPulse: 0,
         lockUntil: 0,
+        jamUntil: 0,
+        polarity: i % 2 === 0 ? 1 : -1,
         silted: false,
         submerged: false
       });
@@ -210,7 +214,10 @@
       ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(s.id + 1), s.x, s.y);
+      const label = levelData.polarityEnabled
+        ? String(s.id + 1) + (s.polarity > 0 ? '+' : '-')
+        : String(s.id + 1);
+      ctx.fillText(label, s.x, s.y);
     }
   }
 
@@ -352,7 +359,23 @@
       };
     }
 
-    const switchCount = 7;
+    if (level === 3) {
+      const switchCount = 7;
+      return {
+        name: 'Sector ' + level,
+        switchCount: switchCount,
+        sequence: createTargetSequence(level, switchCount),
+        guidedHints: false,
+        empEnabled: true,
+        siltCount: 2,
+        tideEnabled: true,
+        polarityEnabled: false,
+        targetSequencesToWin: 5,
+        maxMisses: 5
+      };
+    }
+
+    const switchCount = DEFAULT_SWITCH_COUNT;
     return {
       name: 'Sector ' + level,
       switchCount: switchCount,
@@ -361,13 +384,14 @@
       empEnabled: true,
       siltCount: 2,
       tideEnabled: true,
-      targetSequencesToWin: 5,
+      polarityEnabled: true,
+      targetSequencesToWin: 6,
       maxMisses: 5
     };
   }
 
   function createTargetSequence(level, switchCount) {
-    const length = Math.min(switchCount, 3 + level);
+    const length = 3 + level;
     const sequence = [];
     for (let i = 0; i < length; i++) {
       sequence.push(i % switchCount);
@@ -393,7 +417,10 @@
       16
     );
 
-    if (levelData.guidedHints && levelData.sequenceIndex < levelData.targetSequence.length) {
+    if (levelData.polarityEnabled) {
+      ctx.fillStyle = levelData.currentPolarity > 0 ? '#38bdf8' : '#f472b6';
+      ctx.fillText('Polarity: ' + (levelData.currentPolarity > 0 ? '+' : '-'), 16, 42);
+    } else if (levelData.guidedHints && levelData.sequenceIndex < levelData.targetSequence.length) {
       const nextId = levelData.targetSequence[levelData.sequenceIndex];
       ctx.fillStyle = '#facc15';
       ctx.fillText('Hint: Pulse switch ' + (nextId + 1), 16, 42);
@@ -431,6 +458,9 @@
           guidedHints: config.guidedHints,
           empEnabled: config.empEnabled,
           tideEnabled: config.tideEnabled,
+          polarityEnabled: Boolean(config.polarityEnabled),
+          currentPolarity: 1,
+          polarityPulseCount: 0,
           tideState: 'low',
           nextTideTime: now + TIDE_INTERVAL_MS,
           tidePhaseEnd: 0,
@@ -461,6 +491,9 @@
             s.state = 'idle';
             s.color = SWITCH_COLORS.idle;
           } else if (s.state === 'locked' && now >= s.lockUntil) {
+            s.state = 'idle';
+            s.color = SWITCH_COLORS.idle;
+          } else if (s.state === 'jammed' && now >= s.jamUntil) {
             s.state = 'idle';
             s.color = SWITCH_COLORS.idle;
           }
@@ -698,6 +731,21 @@
     ) {
       recordMiss(event.time);
       return;
+    }
+
+    if (levelData.polarityEnabled) {
+      levelData.polarityPulseCount += 1;
+      const wrongPolarity = target.polarity !== levelData.currentPolarity;
+      if (levelData.polarityPulseCount % POLARITY_FLIP_PULSES === 0) {
+        levelData.currentPolarity *= -1;
+      }
+      if (wrongPolarity) {
+        target.state = 'jammed';
+        target.color = SWITCH_COLORS.jammed;
+        target.jamUntil = event.time + JAM_DURATION_MS;
+        recordMiss(event.time);
+        return;
+      }
     }
 
     if (target.state === 'idle') {
