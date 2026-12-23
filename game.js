@@ -141,6 +141,15 @@
     // Placeholder for pulse/effect rendering
   }
 
+  function createTargetSequence(level, switchCount) {
+    const length = Math.min(switchCount, 3 + level);
+    const sequence = [];
+    for (let i = 0; i < length; i++) {
+      sequence.push(i % switchCount);
+    }
+    return sequence;
+  }
+
   function drawHud() {
     if (!levelData) {
       return;
@@ -149,7 +158,13 @@
     ctx.font = '16px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('Level ' + levelData.level, 16, 16);
+    ctx.fillText(
+      'Level ' + levelData.level +
+      '  |  Score: ' + levelData.score +
+      '  |  Sequence: ' + levelData.sequenceIndex + '/' + levelData.targetSequence.length,
+      16,
+      16
+    );
   }
 
   const STATE_HANDLERS = {
@@ -173,6 +188,9 @@
         levelData = {
           level: currentLevel,
           elapsed: 0,
+          score: 0,
+          sequenceIndex: 0,
+          targetSequence: createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT),
           pulses: [],
           switches: createSwitches(DEFAULT_SWITCH_COUNT)
         };
@@ -337,15 +355,33 @@
 
   // Game loop registration
   setPulseCallback(function (event) {
-    if (!levelData) {
+    if (!levelData || state !== STATES.PLAY) {
       return;
     }
     levelData.pulses.push(event);
     const target = levelData.switches[event.switchId];
-    if (target && target.state === 'idle') {
+    if (!target || target.state === 'locked' || target.state === 'jammed') {
+      levelData.sequenceIndex = 0;
+      levelData.score = Math.max(0, levelData.score - 50);
+      return;
+    }
+
+    if (target.state === 'idle') {
       target.state = 'active';
       target.color = SWITCH_COLORS.active;
       target.lastPulse = event.time;
+    }
+
+    const expectedId = levelData.targetSequence[levelData.sequenceIndex];
+    if (event.switchId === expectedId) {
+      levelData.sequenceIndex += 1;
+      levelData.score += 100;
+      if (levelData.sequenceIndex >= levelData.targetSequence.length) {
+        setState(STATES.WIN);
+      }
+    } else {
+      levelData.sequenceIndex = 0;
+      levelData.score = Math.max(0, levelData.score - 50);
     }
   });
 
