@@ -12,11 +12,54 @@
   };
 
   const DEBOUNCE_MS = 100;
+  const FIXED_DT = 1 / 60;
+  const MAX_FRAME_DT = 0.1;
 
   let state = STATES.BOOT;
   let currentLevel = 1;
   let levelData = null;
   let lastFrameTime = performance.now();
+  let accumulator = 0;
+
+  function drawBackground() {
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function drawSwitches() {
+    const switches = getSwitchPositions();
+    for (let i = 0; i < switches.length; i++) {
+      const s = switches[i];
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 28, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.stroke();
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(s.id + 1), s.x, s.y);
+    }
+  }
+
+  function drawEffects() {
+    // Placeholder for pulse/effect rendering
+  }
+
+  function drawHud() {
+    if (!levelData) {
+      return;
+    }
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Level ' + levelData.level, 16, 16);
+  }
 
   const STATE_HANDLERS = {
     boot: {
@@ -25,12 +68,12 @@
       },
       update: function () {},
       draw: function () {
-        ctx.fillStyle = '#0b1220';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
 
         ctx.fillStyle = '#e2e8f0';
         ctx.font = '24px sans-serif';
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillText('Press SPACE to Start', canvas.width / 2, canvas.height / 2);
       }
     },
@@ -46,20 +89,22 @@
         levelData.elapsed += dt;
       },
       draw: function () {
-        ctx.fillStyle = '#0b1220';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
+        drawSwitches();
+        drawEffects();
+        drawHud();
       }
     },
     win: {
       enter: function () {},
       update: function () {},
       draw: function () {
-        ctx.fillStyle = '#0b1220';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
 
         ctx.fillStyle = '#4ade80';
         ctx.font = '24px sans-serif';
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillText('You Win! Press R to Restart', canvas.width / 2, canvas.height / 2);
       }
     },
@@ -67,12 +112,12 @@
       enter: function () {},
       update: function () {},
       draw: function () {
-        ctx.fillStyle = '#0b1220';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
 
         ctx.fillStyle = '#f87171';
         ctx.font = '24px sans-serif';
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillText('Game Over! Press R to Restart', canvas.width / 2, canvas.height / 2);
       }
     }
@@ -198,10 +243,17 @@
   });
 
   function gameLoop(now) {
-    const dt = (now - lastFrameTime) / 1000;
+    const rawDt = (now - lastFrameTime) / 1000;
+    const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
     lastFrameTime = now;
 
-    STATE_HANDLERS[state].update(dt);
+    accumulator += dt;
+    while (accumulator >= FIXED_DT) {
+      STATE_HANDLERS[state].update(FIXED_DT);
+      accumulator -= FIXED_DT;
+    }
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     STATE_HANDLERS[state].draw();
 
     requestAnimationFrame(gameLoop);
