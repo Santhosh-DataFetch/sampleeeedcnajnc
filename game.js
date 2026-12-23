@@ -294,6 +294,33 @@
     }
   }
 
+  function getLevelConfig(level) {
+    if (level === 1) {
+      return {
+        name: 'Calm delta',
+        switchCount: 4,
+        sequence: [0, 1, 2, 3, 1, 0],
+        guidedHints: true,
+        empEnabled: false,
+        siltCount: 0,
+        targetSequencesToWin: 3,
+        maxMisses: 5
+      };
+    }
+
+    const switchCount = DEFAULT_SWITCH_COUNT;
+    return {
+      name: 'Sector ' + level,
+      switchCount: switchCount,
+      sequence: createTargetSequence(level, switchCount),
+      guidedHints: false,
+      empEnabled: true,
+      siltCount: getSiltCount(level, switchCount),
+      targetSequencesToWin: 1,
+      maxMisses: 5
+    };
+  }
+
   function createTargetSequence(level, switchCount) {
     const length = Math.min(switchCount, 3 + level);
     const sequence = [];
@@ -312,12 +339,20 @@
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(
-      'Level ' + levelData.level +
+      levelData.levelName +
       '  |  Score: ' + levelData.score +
-      '  |  Sequence: ' + levelData.sequenceIndex + '/' + levelData.targetSequence.length,
+      '  |  Sequences: ' + levelData.completedSequences + '/' + levelData.targetSequencesToWin +
+      '  |  Step: ' + levelData.sequenceIndex + '/' + levelData.targetSequence.length +
+      '  |  Misses: ' + levelData.misses + '/' + levelData.maxMisses,
       16,
       16
     );
+
+    if (levelData.guidedHints && levelData.sequenceIndex < levelData.targetSequence.length) {
+      const nextId = levelData.targetSequence[levelData.sequenceIndex];
+      ctx.fillStyle = '#facc15';
+      ctx.fillText('Hint: Pulse switch ' + (nextId + 1), 16, 42);
+    }
   }
 
   const STATE_HANDLERS = {
@@ -339,16 +374,25 @@
     play: {
       enter: function () {
         const now = performance.now();
-        const targetSequence = createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT);
-        const switches = createSwitches(DEFAULT_SWITCH_COUNT);
-        applySilt(switches, getSiltCount(currentLevel, DEFAULT_SWITCH_COUNT), targetSequence[0]);
+        const config = getLevelConfig(currentLevel);
+        const switches = createSwitches(config.switchCount);
+        if (config.siltCount > 0) {
+          applySilt(switches, config.siltCount, config.sequence[0]);
+        }
 
         levelData = {
           level: currentLevel,
+          levelName: config.name,
+          guidedHints: config.guidedHints,
+          empEnabled: config.empEnabled,
           elapsed: 0,
           score: 0,
+          misses: 0,
+          maxMisses: config.maxMisses,
+          completedSequences: 0,
+          targetSequencesToWin: config.targetSequencesToWin,
           sequenceIndex: 0,
-          targetSequence: targetSequence,
+          targetSequence: config.sequence,
           windowDurationMs: getWindowDurationMs(currentLevel),
           stepStartTime: now,
           nextEmpTime: now + randomEmpInterval(),
@@ -373,7 +417,7 @@
           }
         }
 
-        if (now >= levelData.nextEmpTime) {
+        if (levelData.empEnabled && now >= levelData.nextEmpTime) {
           levelData.empFlashUntil = now + EMP_FLASH_MS;
           playEmpTone();
 
@@ -403,8 +447,12 @@
 
         if (now - levelData.stepStartTime > APPROACH_DURATION_MS + levelData.windowDurationMs) {
           levelData.sequenceIndex = 0;
+          levelData.misses += 1;
           levelData.score = Math.max(0, levelData.score - 50);
           levelData.stepStartTime = now;
+          if (levelData.misses >= levelData.maxMisses) {
+            setState(STATES.LOSE);
+          }
         }
       },
       draw: function () {
@@ -553,6 +601,16 @@
     pulseCallback = cb;
   }
 
+  function recordMiss(time) {
+    levelData.sequenceIndex = 0;
+    levelData.misses += 1;
+    levelData.score = Math.max(0, levelData.score - 50);
+    levelData.stepStartTime = time;
+    if (levelData.misses >= levelData.maxMisses) {
+      setState(STATES.LOSE);
+    }
+  }
+
   // Game loop registration
   setPulseCallback(function (event) {
     if (!levelData || state !== STATES.PLAY) {
@@ -561,8 +619,7 @@
     levelData.pulses.push(event);
     const target = levelData.switches[event.switchId];
     if (!target || target.silted || target.state === 'locked' || target.state === 'jammed') {
-      levelData.sequenceIndex = 0;
-      levelData.score = Math.max(0, levelData.score - 50);
+      recordMiss(event.time);
       return;
     }
 
@@ -585,12 +642,14 @@
       levelData.score += 100;
       levelData.stepStartTime = event.time;
       if (levelData.sequenceIndex >= levelData.targetSequence.length) {
-        setState(STATES.WIN);
+        levelData.completedSequences += 1;
+        levelData.sequenceIndex = 0;
+        if (levelData.completedSequences >= levelData.targetSequencesToWin) {
+          setState(STATES.WIN);
+        }
       }
     } else {
-      levelData.sequenceIndex = 0;
-      levelData.score = Math.max(0, levelData.score - 50);
-      levelData.stepStartTime = event.time;
+      recordMiss(event.time);
     }
   });
 
