@@ -30,6 +30,8 @@
   const TIDE_DURATION_MS = 5000;
   const POLARITY_FLIP_PULSES = 8;
   const JAM_DURATION_MS = 4000;
+  const CASCADE_DELAY_MS = 400;
+  const MAX_LEVEL = 5;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -375,7 +377,24 @@
       };
     }
 
-    const switchCount = DEFAULT_SWITCH_COUNT;
+    if (level === 4) {
+      const switchCount = DEFAULT_SWITCH_COUNT;
+      return {
+        name: 'Sector ' + level,
+        switchCount: switchCount,
+        sequence: createTargetSequence(level, switchCount),
+        guidedHints: false,
+        empEnabled: true,
+        siltCount: 2,
+        tideEnabled: true,
+        polarityEnabled: true,
+        cascadeEnabled: false,
+        targetSequencesToWin: 6,
+        maxMisses: 5
+      };
+    }
+
+    const switchCount = 8;
     return {
       name: 'Sector ' + level,
       switchCount: switchCount,
@@ -385,7 +404,8 @@
       siltCount: 2,
       tideEnabled: true,
       polarityEnabled: true,
-      targetSequencesToWin: 6,
+      cascadeEnabled: true,
+      targetSequencesToWin: 8,
       maxMisses: 5
     };
   }
@@ -459,6 +479,9 @@
           empEnabled: config.empEnabled,
           tideEnabled: config.tideEnabled,
           polarityEnabled: Boolean(config.polarityEnabled),
+          cascadeEnabled: Boolean(config.cascadeEnabled),
+          cascadeUntil: 0,
+          cascadeSourceId: null,
           currentPolarity: 1,
           polarityPulseCount: 0,
           tideState: 'low',
@@ -549,6 +572,23 @@
           }
         }
 
+        if (levelData.cascadeEnabled && levelData.cascadeSourceId !== null && now >= levelData.cascadeUntil) {
+          const cols = getGridDims(switches.length).cols;
+          const srcId = levelData.cascadeSourceId;
+          const colA = srcId % cols;
+          const rowA = Math.floor(srcId / cols);
+          for (let i = 0; i < switches.length; i++) {
+            const colB = i % cols;
+            const rowB = Math.floor(i / cols);
+            if (Math.abs(colA - colB) + Math.abs(rowA - rowB) === 1 && switches[i].state === 'idle') {
+              switches[i].state = 'active';
+              switches[i].color = SWITCH_COLORS.active;
+              switches[i].lastPulse = now;
+            }
+          }
+          levelData.cascadeSourceId = null;
+        }
+
         if (now - levelData.stepStartTime > APPROACH_DURATION_MS + levelData.windowDurationMs) {
           levelData.sequenceIndex = 0;
           levelData.misses += 1;
@@ -576,7 +616,10 @@
         ctx.font = '24px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('You Win! Press R to Restart', canvas.width / 2, canvas.height / 2);
+        const winText = currentLevel >= MAX_LEVEL
+          ? 'Game Cleared! Press R to Restart'
+          : 'You Win! Press R to Restart';
+        ctx.fillText(winText, canvas.width / 2, canvas.height / 2);
       }
     },
     lose: {
@@ -721,6 +764,10 @@
       return;
     }
     levelData.pulses.push(event);
+    if (levelData.cascadeEnabled && event.time < levelData.cascadeUntil) {
+      recordMiss(event.time);
+      return;
+    }
     const target = levelData.switches[event.switchId];
     if (
       !target ||
@@ -763,6 +810,10 @@
     const expectedId = levelData.targetSequence[levelData.sequenceIndex];
     if (inWindow && event.switchId === expectedId) {
       clearAdjacentSilt(levelData.switches, event.switchId);
+      if (levelData.cascadeEnabled) {
+        levelData.cascadeUntil = event.time + CASCADE_DELAY_MS;
+        levelData.cascadeSourceId = event.switchId;
+      }
       levelData.sequenceIndex += 1;
       levelData.score += 100;
       levelData.stepStartTime = event.time;
