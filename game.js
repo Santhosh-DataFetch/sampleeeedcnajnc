@@ -666,6 +666,7 @@
     play: {
       enter: function () {
         const now = performance.now();
+        shakeRemaining = 0;
         const config = getLevelConfig(currentLevel);
         const switches = createSwitches(config.switchCount);
         if (config.siltCount > 0) {
@@ -923,7 +924,10 @@
       return;
     }
 
-    if ((state === STATES.WIN || state === STATES.LOSE) && (e.key === 'r' || e.key === 'R')) {
+    if (
+      (state === STATES.PLAY || state === STATES.WIN || state === STATES.LOSE) &&
+      (e.key === 'r' || e.key === 'R')
+    ) {
       setState(STATES.PLAY);
       return;
     }
