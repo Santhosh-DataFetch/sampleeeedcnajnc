@@ -14,6 +14,16 @@
   const DEBOUNCE_MS = 100;
   const FIXED_DT = 1 / 60;
   const MAX_FRAME_DT = 0.1;
+  const SWITCH_RADIUS = 24;
+  const ACTIVE_DURATION_MS = 300;
+  const DEFAULT_SWITCH_COUNT = 6;
+
+  const SWITCH_COLORS = {
+    idle: '#1e293b',
+    active: '#38bdf8',
+    locked: '#475569',
+    jammed: '#ef4444'
+  };
 
   let state = STATES.BOOT;
   let currentLevel = 1;
@@ -26,20 +36,101 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
+  function createSwitches(count) {
+    const switches = [];
+    for (let i = 0; i < count; i++) {
+      switches.push({
+        id: i,
+        x: 0,
+        y: 0,
+        radius: SWITCH_RADIUS,
+        state: 'idle',
+        color: SWITCH_COLORS.idle,
+        lastPulse: 0
+      });
+    }
+    layoutSwitches(switches);
+    return switches;
+  }
+
+  function layoutSwitches(switches) {
+    const count = switches.length;
+    if (count === 0) {
+      return;
+    }
+    const cols = Math.min(count, Math.ceil(Math.sqrt(count)));
+    const rows = Math.ceil(count / cols);
+    const spacing = SWITCH_RADIUS * 4;
+    const totalWidth = (cols - 1) * spacing;
+    const totalHeight = (rows - 1) * spacing;
+    const startX = canvas.width / 2 - totalWidth / 2;
+    const startY = canvas.height / 2 - totalHeight / 2;
+
+    for (let i = 0; i < count; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      switches[i].x = startX + col * spacing;
+      switches[i].y = startY + row * spacing;
+    }
+  }
+
   function drawSwitches() {
-    const switches = getSwitchPositions();
+    if (!levelData || !levelData.switches) {
+      return;
+    }
+    const switches = levelData.switches;
     for (let i = 0; i < switches.length; i++) {
       const s = switches[i];
+      const fillColor = SWITCH_COLORS[s.state] || SWITCH_COLORS.idle;
+
+      // Ring glow when active
+      if (s.state === 'active') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius + 6, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.lineWidth = 4;
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 14;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Filled circle
       ctx.beginPath();
-      ctx.arc(s.x, s.y, 28, 0, Math.PI * 2);
-      ctx.fillStyle = '#1e293b';
+      ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+      ctx.fillStyle = fillColor;
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = s.state === 'locked' ? '#64748b' : '#94a3b8';
       ctx.stroke();
 
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '16px sans-serif';
+      // Crosshatch when jammed
+      if (s.state === 'jammed') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+        ctx.lineWidth = 2;
+        const step = 8;
+        for (let offset = -s.radius * 2; offset <= s.radius * 2; offset += step) {
+          ctx.beginPath();
+          ctx.moveTo(s.x + offset - s.radius, s.y - s.radius);
+          ctx.lineTo(s.x + offset + s.radius, s.y + s.radius);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(s.x + offset + s.radius, s.y - s.radius);
+          ctx.lineTo(s.x + offset - s.radius, s.y + s.radius);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Switch label
+      ctx.fillStyle = s.state === 'active' ? '#0b1220' : '#e2e8f0';
+      ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(s.id + 1), s.x, s.y);
@@ -82,11 +173,21 @@
         levelData = {
           level: currentLevel,
           elapsed: 0,
-          pulses: []
+          pulses: [],
+          switches: createSwitches(DEFAULT_SWITCH_COUNT)
         };
       },
       update: function (dt) {
         levelData.elapsed += dt;
+        const now = performance.now();
+        const switches = levelData.switches;
+        for (let i = 0; i < switches.length; i++) {
+          const s = switches[i];
+          if (s.state === 'active' && now - s.lastPulse >= ACTIVE_DURATION_MS) {
+            s.state = 'idle';
+            s.color = SWITCH_COLORS.idle;
+          }
+        }
       },
       draw: function () {
         drawBackground();
@@ -205,7 +306,7 @@
   }
 
   function handleMouseDown(e) {
-    if (state !== STATES.PLAY) {
+    if (state !== STATES.PLAY || !levelData || !levelData.switches.length) {
       return;
     }
 
@@ -213,7 +314,7 @@
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const switches = getSwitchPositions();
+    const switches = levelData.switches;
     let nearestId = switches[0].id;
     let minDistSq = Infinity;
 
@@ -236,10 +337,16 @@
 
   // Game loop registration
   setPulseCallback(function (event) {
-    if (levelData) {
-      levelData.pulses.push(event);
+    if (!levelData) {
+      return;
     }
-    console.log('Pulse:', event);
+    levelData.pulses.push(event);
+    const target = levelData.switches[event.switchId];
+    if (target && target.state === 'idle') {
+      target.state = 'active';
+      target.color = SWITCH_COLORS.active;
+      target.lastPulse = event.time;
+    }
   });
 
   function gameLoop(now) {
@@ -262,6 +369,9 @@
   function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
+    if (levelData && levelData.switches) {
+      layoutSwitches(levelData.switches);
+    }
   }
 
   window.addEventListener('resize', resize);
