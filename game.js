@@ -32,6 +32,8 @@
   const JAM_DURATION_MS = 4000;
   const CASCADE_DELAY_MS = 400;
   const MAX_LEVEL = 5;
+  const PARTICLE_COUNT = 5;
+  const PARTICLE_LIFETIME_S = 0.6;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -292,6 +294,20 @@
       ctx.restore();
     }
 
+    if (levelData.particles && levelData.particles.length > 0) {
+      for (let i = 0; i < levelData.particles.length; i++) {
+        const p = levelData.particles[i];
+        const alpha = Math.max(0, 1 - p.life / p.maxLife);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#0f0';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     if (!levelData.targetSequence || levelData.sequenceIndex >= levelData.targetSequence.length) {
       return;
     }
@@ -442,28 +458,44 @@
     if (!levelData) {
       return;
     }
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '16px sans-serif';
+    const now = performance.now();
+    const empText = levelData.empEnabled
+      ? Math.max(0, (levelData.nextEmpTime - now) / 1000).toFixed(1) + 's'
+      : 'OFF';
+
+    const effects = [];
+    if (levelData.tideEnabled) {
+      effects.push('TIDE');
+    }
+    if (levelData.polarityEnabled) {
+      effects.push('POLARITY');
+    }
+    if (levelData.siltCount > 0) {
+      effects.push('SILT');
+    }
+    const effectsText = effects.length > 0 ? effects.join(' ') : 'NONE';
+
+    ctx.fillStyle = '#0f0';
+    ctx.font = '15px monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(
       levelData.levelName +
+      '  |  Sequence ' + levelData.completedSequences + '/' + levelData.targetSequencesToWin +
       '  |  Score: ' + levelData.score +
-      '  |  Sequences: ' + levelData.completedSequences + '/' + levelData.targetSequencesToWin +
-      '  |  Step: ' + levelData.sequenceIndex + '/' + levelData.targetSequence.length +
-      '  |  Misses: ' + levelData.misses + '/' + levelData.maxMisses,
+      '  |  EMP: ' + empText,
       16,
       16
     );
 
+    let line2 = 'Effects: ' + effectsText;
     if (levelData.polarityEnabled) {
-      ctx.fillStyle = levelData.currentPolarity > 0 ? '#38bdf8' : '#f472b6';
-      ctx.fillText('Polarity: ' + (levelData.currentPolarity > 0 ? '+' : '-'), 16, 42);
+      line2 += '  |  Polarity: ' + (levelData.currentPolarity > 0 ? '+' : '-');
     } else if (levelData.guidedHints && levelData.sequenceIndex < levelData.targetSequence.length) {
       const nextId = levelData.targetSequence[levelData.sequenceIndex];
-      ctx.fillStyle = '#facc15';
-      ctx.fillText('Hint: Pulse switch ' + (nextId + 1), 16, 42);
+      line2 += '  |  Hint: Pulse switch ' + (nextId + 1);
     }
+    ctx.fillText(line2, 16, 38);
   }
 
   const STATE_HANDLERS = {
@@ -497,6 +529,7 @@
           guidedHints: config.guidedHints,
           empEnabled: config.empEnabled,
           empIntervalMs: config.empIntervalMs,
+          siltCount: config.siltCount,
           tideEnabled: config.tideEnabled,
           tidePeriodMs: config.tidePeriodMs,
           polarityEnabled: Boolean(config.polarityEnabled),
@@ -522,6 +555,7 @@
           nextEmpTime: now + randomEmpInterval(config.empIntervalMs),
           empFlashUntil: 0,
           lastUsedSwitchId: null,
+          particles: [],
           pulses: [],
           switches: switches
         };
@@ -529,6 +563,15 @@
       update: function (dt) {
         levelData.elapsed += dt;
         const now = performance.now();
+        for (let i = levelData.particles.length - 1; i >= 0; i--) {
+          const p = levelData.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            levelData.particles.splice(i, 1);
+          }
+        }
         const switches = levelData.switches;
         for (let i = 0; i < switches.length; i++) {
           const s = switches[i];
@@ -832,6 +875,18 @@
     const expectedId = levelData.targetSequence[levelData.sequenceIndex];
     if (inWindow && event.switchId === expectedId) {
       clearAdjacentSilt(levelData.switches, event.switchId);
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const angle = (Math.PI * 2 * i) / PARTICLE_COUNT;
+        const speed = 60 + Math.random() * 40;
+        levelData.particles.push({
+          x: target.x,
+          y: target.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0,
+          maxLife: PARTICLE_LIFETIME_S
+        });
+      }
       if (levelData.cascadeEnabled) {
         levelData.cascadeUntil = event.time + CASCADE_DELAY_MS;
         levelData.cascadeSourceId = event.switchId;
