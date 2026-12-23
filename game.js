@@ -17,6 +17,10 @@
   const SWITCH_RADIUS = 24;
   const ACTIVE_DURATION_MS = 300;
   const DEFAULT_SWITCH_COUNT = 6;
+  const APPROACH_DURATION_MS = 400;
+  const BASE_WINDOW_MS = 500;
+  const WINDOW_SHRINK_PER_LEVEL_MS = 60;
+  const MIN_WINDOW_MS = 120;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -137,8 +141,50 @@
     }
   }
 
+  function getWindowDurationMs(level) {
+    return Math.max(MIN_WINDOW_MS, BASE_WINDOW_MS - (level - 1) * WINDOW_SHRINK_PER_LEVEL_MS);
+  }
+
   function drawEffects() {
-    // Placeholder for pulse/effect rendering
+    if (!levelData || !levelData.targetSequence || levelData.sequenceIndex >= levelData.targetSequence.length) {
+      return;
+    }
+
+    const targetId = levelData.targetSequence[levelData.sequenceIndex];
+    const targetSwitch = levelData.switches[targetId];
+    if (!targetSwitch) {
+      return;
+    }
+
+    const stepElapsed = performance.now() - levelData.stepStartTime;
+    const ringRadius = targetSwitch.radius + 10;
+
+    if (stepElapsed < APPROACH_DURATION_MS) {
+      const progress = Math.max(0, Math.min(1, stepElapsed / APPROACH_DURATION_MS));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(
+        targetSwitch.x,
+        targetSwitch.y,
+        ringRadius,
+        -Math.PI / 2,
+        -Math.PI / 2 + progress * Math.PI * 2
+      );
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    } else if (stepElapsed <= APPROACH_DURATION_MS + levelData.windowDurationMs) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(targetSwitch.x, targetSwitch.y, ringRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = '#4ade80';
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function createTargetSequence(level, switchCount) {
@@ -191,6 +237,8 @@
           score: 0,
           sequenceIndex: 0,
           targetSequence: createTargetSequence(currentLevel, DEFAULT_SWITCH_COUNT),
+          windowDurationMs: getWindowDurationMs(currentLevel),
+          stepStartTime: performance.now(),
           pulses: [],
           switches: createSwitches(DEFAULT_SWITCH_COUNT)
         };
@@ -205,6 +253,12 @@
             s.state = 'idle';
             s.color = SWITCH_COLORS.idle;
           }
+        }
+
+        if (now - levelData.stepStartTime > APPROACH_DURATION_MS + levelData.windowDurationMs) {
+          levelData.sequenceIndex = 0;
+          levelData.score = Math.max(0, levelData.score - 50);
+          levelData.stepStartTime = now;
         }
       },
       draw: function () {
@@ -372,16 +426,23 @@
       target.lastPulse = event.time;
     }
 
+    const stepElapsed = event.time - levelData.stepStartTime;
+    const inWindow =
+      stepElapsed >= APPROACH_DURATION_MS &&
+      stepElapsed <= APPROACH_DURATION_MS + levelData.windowDurationMs;
+
     const expectedId = levelData.targetSequence[levelData.sequenceIndex];
-    if (event.switchId === expectedId) {
+    if (inWindow && event.switchId === expectedId) {
       levelData.sequenceIndex += 1;
       levelData.score += 100;
+      levelData.stepStartTime = event.time;
       if (levelData.sequenceIndex >= levelData.targetSequence.length) {
         setState(STATES.WIN);
       }
     } else {
       levelData.sequenceIndex = 0;
       levelData.score = Math.max(0, levelData.score - 50);
+      levelData.stepStartTime = event.time;
     }
   });
 
