@@ -498,6 +498,41 @@
     ctx.fillText(line2, 16, 38);
   }
 
+  function drawOverlay(title, titleColor, message, hints) {
+    drawBackground();
+    drawSwitches();
+    drawEffects();
+    drawHud();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(11, 18, 32, 0.82)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const finalScore = levelData ? levelData.score : 0;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = titleColor;
+    ctx.font = 'bold 32px monospace';
+    ctx.fillText(title, cx, cy - 48);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '18px monospace';
+    ctx.fillText(message, cx, cy - 8);
+
+    ctx.fillStyle = '#0f0';
+    ctx.font = '18px monospace';
+    ctx.fillText('Final Score: ' + finalScore, cx, cy + 28);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '15px monospace';
+    ctx.fillText(hints, cx, cy + 68);
+    ctx.restore();
+  }
+
   const STATE_HANDLERS = {
     boot: {
       enter: function () {
@@ -675,29 +710,25 @@
       enter: function () {},
       update: function () {},
       draw: function () {
-        drawBackground();
-
-        ctx.fillStyle = '#4ade80';
-        ctx.font = '24px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const winText = currentLevel >= MAX_LEVEL
-          ? 'Game Cleared! Press R to Restart'
-          : 'You Win! Press R to Restart';
-        ctx.fillText(winText, canvas.width / 2, canvas.height / 2);
+        const isFinalWin = currentLevel >= MAX_LEVEL;
+        const title = isFinalWin ? 'HYDRA CLEARED' : 'SECTOR CLEARED';
+        const message = isFinalWin
+          ? 'All sectors stabilized.'
+          : 'Sequence target reached.';
+        const hints = isFinalWin ? 'R restart' : 'R restart  |  N next level';
+        drawOverlay(title, '#4ade80', message, hints);
       }
     },
     lose: {
       enter: function () {},
       update: function () {},
       draw: function () {
-        drawBackground();
-
-        ctx.fillStyle = '#f87171';
-        ctx.font = '24px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('Game Over! Press R to Restart', canvas.width / 2, canvas.height / 2);
+        drawOverlay(
+          'SYSTEM FAILURE',
+          '#f87171',
+          'Too many missed pulses.',
+          'R restart'
+        );
       }
     }
   };
@@ -769,6 +800,12 @@
     }
 
     if ((state === STATES.WIN || state === STATES.LOSE) && (e.key === 'r' || e.key === 'R')) {
+      setState(STATES.PLAY);
+      return;
+    }
+
+    if (state === STATES.WIN && (e.key === 'n' || e.key === 'N') && currentLevel < MAX_LEVEL) {
+      currentLevel += 1;
       setState(STATES.PLAY);
       return;
     }
