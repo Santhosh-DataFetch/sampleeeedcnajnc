@@ -4,7 +4,87 @@
   const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d');
 
+  const STATES = {
+    BOOT: 'boot',
+    PLAY: 'play',
+    WIN: 'win',
+    LOSE: 'lose'
+  };
+
   const DEBOUNCE_MS = 100;
+
+  let state = STATES.BOOT;
+  let currentLevel = 1;
+  let levelData = null;
+  let lastFrameTime = performance.now();
+
+  const STATE_HANDLERS = {
+    boot: {
+      enter: function () {
+        levelData = null;
+      },
+      update: function () {},
+      draw: function () {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Press SPACE to Start', canvas.width / 2, canvas.height / 2);
+      }
+    },
+    play: {
+      enter: function () {
+        levelData = {
+          level: currentLevel,
+          elapsed: 0,
+          pulses: []
+        };
+      },
+      update: function (dt) {
+        levelData.elapsed += dt;
+      },
+      draw: function () {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    },
+    win: {
+      enter: function () {},
+      update: function () {},
+      draw: function () {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#4ade80';
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('You Win! Press R to Restart', canvas.width / 2, canvas.height / 2);
+      }
+    },
+    lose: {
+      enter: function () {},
+      update: function () {},
+      draw: function () {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#f87171';
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Game Over! Press R to Restart', canvas.width / 2, canvas.height / 2);
+      }
+    }
+  };
+
+  function setState(nextState) {
+    if (!STATE_HANDLERS[nextState]) {
+      return;
+    }
+    state = nextState;
+    STATE_HANDLERS[state].enter();
+  }
 
   const KEY_TO_SWITCH = {
     '1': 0,
@@ -57,6 +137,22 @@
     if (e.repeat) {
       return;
     }
+
+    if (state === STATES.BOOT && (e.code === 'Space' || e.key === ' ')) {
+      e.preventDefault();
+      setState(STATES.PLAY);
+      return;
+    }
+
+    if ((state === STATES.WIN || state === STATES.LOSE) && (e.key === 'r' || e.key === 'R')) {
+      setState(STATES.PLAY);
+      return;
+    }
+
+    if (state !== STATES.PLAY) {
+      return;
+    }
+
     const switchId = KEY_TO_SWITCH[e.key];
     if (switchId !== undefined) {
       emitPulse(switchId);
@@ -64,6 +160,10 @@
   }
 
   function handleMouseDown(e) {
+    if (state !== STATES.PLAY) {
+      return;
+    }
+
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -91,8 +191,21 @@
 
   // Game loop registration
   setPulseCallback(function (event) {
+    if (levelData) {
+      levelData.pulses.push(event);
+    }
     console.log('Pulse:', event);
   });
+
+  function gameLoop(now) {
+    const dt = (now - lastFrameTime) / 1000;
+    lastFrameTime = now;
+
+    STATE_HANDLERS[state].update(dt);
+    STATE_HANDLERS[state].draw();
+
+    requestAnimationFrame(gameLoop);
+  }
 
   function resize() {
     canvas.width = window.innerWidth;
@@ -103,4 +216,6 @@
   window.addEventListener('keydown', handleKeyDown);
   canvas.addEventListener('mousedown', handleMouseDown);
   resize();
+  setState(STATES.BOOT);
+  requestAnimationFrame(gameLoop);
 })();
