@@ -223,8 +223,10 @@
     }
   }
 
-  function randomEmpInterval() {
-    return EMP_MIN_INTERVAL_MS + Math.random() * (EMP_MAX_INTERVAL_MS - EMP_MIN_INTERVAL_MS);
+  function randomEmpInterval(range) {
+    const min = range ? range[0] : EMP_MIN_INTERVAL_MS;
+    const max = range ? range[1] : EMP_MAX_INTERVAL_MS;
+    return min + Math.random() * (max - min);
   }
 
   function playEmpTone() {
@@ -331,87 +333,104 @@
     }
   }
 
-  function getLevelConfig(level) {
-    if (level === 1) {
-      return {
-        name: 'Calm delta',
-        switchCount: 4,
-        sequence: [0, 1, 2, 3, 1, 0],
-        guidedHints: true,
-        empEnabled: false,
-        siltCount: 0,
-        tideEnabled: false,
-        targetSequencesToWin: 3,
-        maxMisses: 5
-      };
-    }
-
-    if (level === 2) {
-      const switchCount = DEFAULT_SWITCH_COUNT;
-      return {
-        name: 'Sector ' + level,
-        switchCount: switchCount,
-        sequence: createTargetSequence(level, switchCount),
-        guidedHints: false,
-        empEnabled: true,
-        siltCount: 2,
-        tideEnabled: false,
-        targetSequencesToWin: 5,
-        maxMisses: 5
-      };
-    }
-
-    if (level === 3) {
-      const switchCount = 7;
-      return {
-        name: 'Sector ' + level,
-        switchCount: switchCount,
-        sequence: createTargetSequence(level, switchCount),
-        guidedHints: false,
-        empEnabled: true,
-        siltCount: 2,
-        tideEnabled: true,
-        polarityEnabled: false,
-        targetSequencesToWin: 5,
-        maxMisses: 5
-      };
-    }
-
-    if (level === 4) {
-      const switchCount = DEFAULT_SWITCH_COUNT;
-      return {
-        name: 'Sector ' + level,
-        switchCount: switchCount,
-        sequence: createTargetSequence(level, switchCount),
-        guidedHints: false,
-        empEnabled: true,
-        siltCount: 2,
-        tideEnabled: true,
-        polarityEnabled: true,
-        cascadeEnabled: false,
-        targetSequencesToWin: 6,
-        maxMisses: 5
-      };
-    }
-
-    const switchCount = 8;
-    return {
-      name: 'Sector ' + level,
-      switchCount: switchCount,
-      sequence: createTargetSequence(level, switchCount),
-      guidedHints: false,
-      empEnabled: true,
+  const LEVEL_TUNING = {
+    1: {
+      name: 'Calm delta',
+      switchCount: 4,
+      sequenceLength: 6,
+      sequence: [0, 1, 2, 3, 1, 0],
+      windowMs: 500,
+      empIntervalMs: null,
+      siltCount: 0,
+      tidePeriodMs: null,
+      polarityPeriod: null,
+      cascadeEnabled: false,
+      guidedHints: true,
+      targetSequencesToWin: 3,
+      maxMisses: 5
+    },
+    2: {
+      name: 'Sector 2',
+      switchCount: 6,
+      sequenceLength: 5,
+      windowMs: 440,
+      empIntervalMs: [18000, 26000],
       siltCount: 2,
-      tideEnabled: true,
-      polarityEnabled: true,
+      tidePeriodMs: null,
+      polarityPeriod: null,
+      cascadeEnabled: false,
+      guidedHints: false,
+      targetSequencesToWin: 5,
+      maxMisses: 5
+    },
+    3: {
+      name: 'Sector 3',
+      switchCount: 7,
+      sequenceLength: 6,
+      windowMs: 380,
+      empIntervalMs: [16000, 23000],
+      siltCount: 2,
+      tidePeriodMs: 12000,
+      polarityPeriod: null,
+      cascadeEnabled: false,
+      guidedHints: false,
+      targetSequencesToWin: 5,
+      maxMisses: 5
+    },
+    4: {
+      name: 'Sector 4',
+      switchCount: 6,
+      sequenceLength: 7,
+      windowMs: 320,
+      empIntervalMs: [14000, 20000],
+      siltCount: 2,
+      tidePeriodMs: 11000,
+      polarityPeriod: 8,
+      cascadeEnabled: false,
+      guidedHints: false,
+      targetSequencesToWin: 6,
+      maxMisses: 5
+    },
+    5: {
+      name: 'Sector 5',
+      switchCount: 8,
+      sequenceLength: 8,
+      windowMs: 260,
+      empIntervalMs: [12000, 18000],
+      siltCount: 2,
+      tidePeriodMs: 10000,
+      polarityPeriod: 6,
       cascadeEnabled: true,
+      guidedHints: false,
       targetSequencesToWin: 8,
       maxMisses: 5
+    }
+  };
+
+  function getLevelConfig(level) {
+    const tuning = LEVEL_TUNING[level] || LEVEL_TUNING[MAX_LEVEL];
+    return {
+      name: tuning.name,
+      switchCount: tuning.switchCount,
+      sequence: tuning.sequence
+        ? tuning.sequence.slice()
+        : createTargetSequence(tuning.sequenceLength, tuning.switchCount),
+      windowMs: tuning.windowMs,
+      guidedHints: tuning.guidedHints,
+      empEnabled: tuning.empIntervalMs !== null,
+      empIntervalMs: tuning.empIntervalMs,
+      siltCount: tuning.siltCount,
+      tideEnabled: tuning.tidePeriodMs !== null,
+      tidePeriodMs: tuning.tidePeriodMs || TIDE_INTERVAL_MS,
+      polarityEnabled: tuning.polarityPeriod !== null,
+      polarityPeriod: tuning.polarityPeriod || POLARITY_FLIP_PULSES,
+      cascadeEnabled: tuning.cascadeEnabled,
+      targetSequencesToWin: tuning.targetSequencesToWin,
+      maxMisses: tuning.maxMisses
     };
   }
 
-  function createTargetSequence(level, switchCount) {
-    const length = 3 + level;
+  function createTargetSequence(length, switchCount) {
     const sequence = [];
     for (let i = 0; i < length; i++) {
       sequence.push(i % switchCount);
@@ -477,15 +496,18 @@
           levelName: config.name,
           guidedHints: config.guidedHints,
           empEnabled: config.empEnabled,
+          empIntervalMs: config.empIntervalMs,
           tideEnabled: config.tideEnabled,
+          tidePeriodMs: config.tidePeriodMs,
           polarityEnabled: Boolean(config.polarityEnabled),
+          polarityPeriod: config.polarityPeriod,
           cascadeEnabled: Boolean(config.cascadeEnabled),
           cascadeUntil: 0,
           cascadeSourceId: null,
           currentPolarity: 1,
           polarityPulseCount: 0,
           tideState: 'low',
-          nextTideTime: now + TIDE_INTERVAL_MS,
+          nextTideTime: now + config.tidePeriodMs,
           tidePhaseEnd: 0,
           elapsed: 0,
           score: 0,
@@ -495,9 +517,9 @@
           targetSequencesToWin: config.targetSequencesToWin,
           sequenceIndex: 0,
           targetSequence: config.sequence,
-          windowDurationMs: getWindowDurationMs(currentLevel),
+          windowDurationMs: config.windowMs,
           stepStartTime: now,
-          nextEmpTime: now + randomEmpInterval(),
+          nextEmpTime: now + randomEmpInterval(config.empIntervalMs),
           empFlashUntil: 0,
           lastUsedSwitchId: null,
           pulses: [],
@@ -547,7 +569,7 @@
             target.lockUntil = now + EMP_LOCK_MS;
           }
 
-          levelData.nextEmpTime = now + randomEmpInterval();
+          levelData.nextEmpTime = now + randomEmpInterval(levelData.empIntervalMs);
         }
 
         if (levelData.tideEnabled) {
@@ -565,7 +587,7 @@
             }
           } else if (levelData.tideState === 'high' && now >= levelData.tidePhaseEnd) {
             levelData.tideState = 'low';
-            levelData.nextTideTime = now + TIDE_INTERVAL_MS;
+            levelData.nextTideTime = now + levelData.tidePeriodMs;
             for (let i = 0; i < switches.length; i++) {
               switches[i].submerged = false;
             }
@@ -783,7 +805,7 @@
     if (levelData.polarityEnabled) {
       levelData.polarityPulseCount += 1;
       const wrongPolarity = target.polarity !== levelData.currentPolarity;
-      if (levelData.polarityPulseCount % POLARITY_FLIP_PULSES === 0) {
+      if (levelData.polarityPulseCount % levelData.polarityPeriod === 0) {
         levelData.currentPolarity *= -1;
       }
       if (wrongPolarity) {
