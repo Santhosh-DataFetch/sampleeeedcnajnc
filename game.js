@@ -47,6 +47,8 @@
   let levelData = null;
   let lastFrameTime = performance.now();
   let accumulator = 0;
+  let audioCtx = null;
+  let isMuted = false;
 
   function drawBackground() {
     ctx.fillStyle = '#0b1220';
@@ -231,26 +233,121 @@
     return min + Math.random() * (max - min);
   }
 
-  function playEmpTone() {
+  function getAudioContext() {
+    if (isMuted) {
+      return null;
+    }
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) {
+        return null;
+      }
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function playPulseBeep() {
+    try {
+      const ctxAudio = getAudioContext();
+      if (!ctxAudio) {
         return;
       }
-      const audioCtx = new AudioCtx();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(110, audioCtx.currentTime + 0.2);
-      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
+      const now = ctxAudio.currentTime;
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, now);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.2);
+      gain.connect(ctxAudio.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
     } catch (e) {
-      // Ignore audio errors if blocked or unsupported
+      // Ignore audio errors
+    }
+  }
+
+  function playEmpTone() {
+    try {
+      const ctxAudio = getAudioContext();
+      if (!ctxAudio) {
+        return;
+      }
+      const now = ctxAudio.currentTime;
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(150, now);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start(now);
+      osc.stop(now + 0.4);
+    } catch (e) {
+      // Ignore audio errors
+    }
+  }
+
+  function playWinArpeggio() {
+    try {
+      const ctxAudio = getAudioContext();
+      if (!ctxAudio) {
+        return;
+      }
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      const baseTime = ctxAudio.currentTime;
+      for (let i = 0; i < notes.length; i++) {
+        const start = baseTime + i * 0.09;
+        const osc = ctxAudio.createOscillator();
+        const gain = ctxAudio.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(notes[i], start);
+        gain.gain.setValueAtTime(0.12, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(gain);
+        gain.connect(ctxAudio.destination);
+        osc.start(start);
+        osc.stop(start + 0.18);
+      }
+    } catch (e) {
+      // Ignore audio errors
+    }
+  }
+
+  function playLoseNoise() {
+    try {
+      const ctxAudio = getAudioContext();
+      if (!ctxAudio) {
+        return;
+      }
+      const duration = 0.35;
+      const bufferSize = Math.floor(ctxAudio.sampleRate * duration);
+      const buffer = ctxAudio.createBuffer(1, bufferSize, ctxAudio.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const source = ctxAudio.createBufferSource();
+      source.buffer = buffer;
+      const gain = ctxAudio.createGain();
+      const now = ctxAudio.currentTime;
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      source.connect(gain);
+      gain.connect(ctxAudio.destination);
+      source.start(now);
+    } catch (e) {
+      // Ignore audio errors
     }
   }
 
@@ -707,7 +804,9 @@
       }
     },
     win: {
-      enter: function () {},
+      enter: function () {
+        playWinArpeggio();
+      },
       update: function () {},
       draw: function () {
         const isFinalWin = currentLevel >= MAX_LEVEL;
@@ -720,7 +819,9 @@
       }
     },
     lose: {
-      enter: function () {},
+      enter: function () {
+        playLoseNoise();
+      },
       update: function () {},
       draw: function () {
         drawOverlay(
@@ -790,6 +891,11 @@
 
   function handleKeyDown(e) {
     if (e.repeat) {
+      return;
+    }
+
+    if (e.key === 'm' || e.key === 'M') {
+      isMuted = !isMuted;
       return;
     }
 
@@ -902,6 +1008,7 @@
       target.color = SWITCH_COLORS.active;
       target.lastPulse = event.time;
       levelData.lastUsedSwitchId = event.switchId;
+      playPulseBeep();
     }
 
     const stepElapsed = event.time - levelData.stepStartTime;
