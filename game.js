@@ -25,6 +25,9 @@
   const EMP_MAX_INTERVAL_MS = 26000;
   const EMP_FLASH_MS = 200;
   const EMP_LOCK_MS = 6000;
+  const TIDE_INTERVAL_MS = 12000;
+  const TIDE_WARNING_MS = 1000;
+  const TIDE_DURATION_MS = 5000;
 
   const SWITCH_COLORS = {
     idle: '#1e293b',
@@ -106,7 +109,8 @@
         color: SWITCH_COLORS.idle,
         lastPulse: 0,
         lockUntil: 0,
-        silted: false
+        silted: false,
+        submerged: false
       });
     }
     layoutSwitches(switches);
@@ -246,6 +250,30 @@
       return;
     }
     const now = performance.now();
+    if (levelData.tideEnabled && (levelData.tideState === 'warning' || levelData.tideState === 'high')) {
+      const dims = getGridDims(levelData.switches.length);
+      const spacing = SWITCH_RADIUS * 4;
+      const totalHeight = (dims.rows - 1) * spacing;
+      const bottomRowY = canvas.height / 2 + totalHeight / 2;
+      const waterTop = bottomRowY - SWITCH_RADIUS * 1.5;
+
+      ctx.save();
+      if (levelData.tideState === 'warning') {
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.16)';
+        ctx.fillRect(0, waterTop, canvas.width, canvas.height - waterTop);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, waterTop);
+        ctx.lineTo(canvas.width, waterTop);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.35)';
+        ctx.fillRect(0, waterTop, canvas.width, canvas.height - waterTop);
+      }
+      ctx.restore();
+    }
+
     if (now < levelData.empFlashUntil) {
       ctx.save();
       ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
@@ -303,12 +331,28 @@
         guidedHints: true,
         empEnabled: false,
         siltCount: 0,
+        tideEnabled: false,
         targetSequencesToWin: 3,
         maxMisses: 5
       };
     }
 
-    const switchCount = DEFAULT_SWITCH_COUNT;
+    if (level === 2) {
+      const switchCount = DEFAULT_SWITCH_COUNT;
+      return {
+        name: 'Sector ' + level,
+        switchCount: switchCount,
+        sequence: createTargetSequence(level, switchCount),
+        guidedHints: false,
+        empEnabled: true,
+        siltCount: 2,
+        tideEnabled: false,
+        targetSequencesToWin: 5,
+        maxMisses: 5
+      };
+    }
+
+    const switchCount = 7;
     return {
       name: 'Sector ' + level,
       switchCount: switchCount,
@@ -316,6 +360,7 @@
       guidedHints: false,
       empEnabled: true,
       siltCount: 2,
+      tideEnabled: true,
       targetSequencesToWin: 5,
       maxMisses: 5
     };
@@ -385,6 +430,10 @@
           levelName: config.name,
           guidedHints: config.guidedHints,
           empEnabled: config.empEnabled,
+          tideEnabled: config.tideEnabled,
+          tideState: 'low',
+          nextTideTime: now + TIDE_INTERVAL_MS,
+          tidePhaseEnd: 0,
           elapsed: 0,
           score: 0,
           misses: 0,
@@ -443,6 +492,28 @@
           }
 
           levelData.nextEmpTime = now + randomEmpInterval();
+        }
+
+        if (levelData.tideEnabled) {
+          if (levelData.tideState === 'low' && now >= levelData.nextTideTime) {
+            levelData.tideState = 'warning';
+            levelData.tidePhaseEnd = now + TIDE_WARNING_MS;
+          } else if (levelData.tideState === 'warning' && now >= levelData.tidePhaseEnd) {
+            levelData.tideState = 'high';
+            levelData.tidePhaseEnd = now + TIDE_DURATION_MS;
+            const dims = getGridDims(switches.length);
+            for (let i = 0; i < switches.length; i++) {
+              if (Math.floor(i / dims.cols) === dims.rows - 1) {
+                switches[i].submerged = true;
+              }
+            }
+          } else if (levelData.tideState === 'high' && now >= levelData.tidePhaseEnd) {
+            levelData.tideState = 'low';
+            levelData.nextTideTime = now + TIDE_INTERVAL_MS;
+            for (let i = 0; i < switches.length; i++) {
+              switches[i].submerged = false;
+            }
+          }
         }
 
         if (now - levelData.stepStartTime > APPROACH_DURATION_MS + levelData.windowDurationMs) {
@@ -618,7 +689,13 @@
     }
     levelData.pulses.push(event);
     const target = levelData.switches[event.switchId];
-    if (!target || target.silted || target.state === 'locked' || target.state === 'jammed') {
+    if (
+      !target ||
+      target.silted ||
+      target.submerged ||
+      target.state === 'locked' ||
+      target.state === 'jammed'
+    ) {
       recordMiss(event.time);
       return;
     }
