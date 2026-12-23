@@ -315,8 +315,8 @@
       sequence: createTargetSequence(level, switchCount),
       guidedHints: false,
       empEnabled: true,
-      siltCount: getSiltCount(level, switchCount),
-      targetSequencesToWin: 1,
+      siltCount: 2,
+      targetSequencesToWin: 5,
       maxMisses: 5
     };
   }
